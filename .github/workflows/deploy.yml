@@ -1,8 +1,8 @@
-name: Deploy to Production
+name: Deploy Bencher Student
 
 on:
   push:
-    branches: [ main, production ]
+    branches: [ main ]
   pull_request:
     branches: [ main ]
 
@@ -20,25 +20,31 @@ jobs:
         node-version: '18'
         cache: 'npm'
         
-    - name: Install dependencies
+    - name: Install frontend dependencies
       run: npm ci
       
-    - name: Run linter
-      run: npm run lint
+    - name: Install backend dependencies
+      run: |
+        cd backend
+        npm ci
+        cd ..
       
-    - name: Run tests
-      run: npm run test --if-present
+    - name: Run linter (if available)
+      run: npm run lint --if-present
       
-    - name: Build application
+    - name: Run tests (if available)
+      run: npm test --if-present
+      
+    - name: Build frontend
       run: npm run build
       env:
         VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
         VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
 
-  docker-build:
+  deploy:
     needs: test
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/production'
+    if: github.ref == 'refs/heads/main'
     
     steps:
     - name: Checkout code
@@ -53,44 +59,113 @@ jobs:
         username: ${{ secrets.DOCKER_USERNAME }}
         password: ${{ secrets.DOCKER_PASSWORD }}
         
-    - name: Extract metadata
-      id: meta
-      uses: docker/metadata-action@v5
-      with:
-        images: ${{ secrets.DOCKER_USERNAME }}/venture-student
-        tags: |
-          type=ref,event=branch
-          type=ref,event=pr
-          type=sha,prefix={{branch}}-
-          
-    - name: Build and push Docker image
+    - name: Build and push Frontend Docker image
       uses: docker/build-push-action@v5
       with:
         context: .
-        platforms: linux/amd64,linux/arm64
+        file: ./Dockerfile
         push: true
-        tags: ${{ steps.meta.outputs.tags }}
-        labels: ${{ steps.meta.outputs.labels }}
+        tags: |
+          ${{ secrets.DOCKER_USERNAME }}/bencher-student-frontend:latest
+          ${{ secrets.DOCKER_USERNAME }}/bencher-student-frontend:${{ github.sha }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        build-args: |
+          VITE_SUPABASE_URL=${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY=${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          
+    - name: Build and push Backend Docker image
+      uses: docker/build-push-action@v5
+      with:
+        context: ./backend
+        file: ./backend/Dockerfile
+        push: true
+        tags: |
+          ${{ secrets.DOCKER_USERNAME }}/bencher-student-backend:latest
+          ${{ secrets.DOCKER_USERNAME }}/bencher-student-backend:${{ github.sha }}
         cache-from: type=gha
         cache-to: type=gha,mode=max
 
-  deploy:
-    needs: [test, docker-build]
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/production'
-    
-    steps:
     - name: Deploy to server
-      uses: appleboy/ssh-action@v1.0.0
+      uses: appleboy/ssh-action@v1.0.3
       with:
-        host: ${{ secrets.HOST }}
-        username: ${{ secrets.USERNAME }}
-        key: ${{ secrets.SSH_KEY }}
+        host: ${{ secrets.SERVER_HOST }}
+        username: ${{ secrets.SERVER_USER }}
+        key: ${{ secrets.SERVER_SSH_KEY }}
+        port: 22
         script: |
-          cd /opt/venture-student
-          docker-compose pull
+          # Navegar al directorio del proyecto
+          cd /home/reyadmin/production/bencher-student || mkdir -p /home/reyadmin/production/bencher-student && cd /home/reyadmin/production/bencher-student
+          
+          # Crear docker-compose.yml si no existe
+          if [ ! -f docker-compose.yml ]; then
+            cat > docker-compose.yml << 'COMPOSE_EOF'
+          version: '3.8'
+          
+          services:
+            bencher-student-frontend:
+              image: ${{ secrets.DOCKER_USERNAME }}/bencher-student-frontend:latest
+              restart: unless-stopped
+              ports:
+                - "3002:80"
+              environment:
+                - VITE_SUPABASE_URL=${{ secrets.VITE_SUPABASE_URL }}
+                - VITE_SUPABASE_ANON_KEY=${{ secrets.VITE_SUPABASE_ANON_KEY }}
+              depends_on:
+                - bencher-student-backend
+              networks:
+                - bencher-network
+          
+            bencher-student-backend:
+              image: ${{ secrets.DOCKER_USERNAME }}/bencher-student-backend:latest
+              restart: unless-stopped
+              ports:
+                - "7000:7000"
+              environment:
+                - NODE_ENV=production
+                - SUPABASE_URL=${{ secrets.VITE_SUPABASE_URL }}
+                - SUPABASE_SERVICE_KEY=${{ secrets.SUPABASE_SERVICE_KEY }}
+                - SMTP_HOST=smtp.office365.com
+                - SMTP_PORT=587
+                - SMTP_USER=controlestudiantil@unadeca.net
+                - SMTP_PASS=${{ secrets.SMTP_PASS }}
+                - SMTP_SENDER_NAME=ISC-Lab
+                - SMTP_ADMIN_EMAIL=controlestudiantil@unadeca.net
+                - SITE_URL=https://bencher-production.rlp.lat
+                - API_EXTERNAL_URL=https://isc-supabase.rlp.lat
+              healthcheck:
+                test: ["CMD", "curl", "-f", "http://localhost:7000/health"]
+                interval: 30s
+                timeout: 10s
+                retries: 3
+              networks:
+                - bencher-network
+          
+          networks:
+            bencher-network:
+              driver: bridge
+          
+          volumes:
+            bencher_student_data:
+          COMPOSE_EOF
+          fi
+          
+          # Detener contenedores actuales
+          docker-compose down || true
+          
+          # Actualizar imágenes
+          docker pull ${{ secrets.DOCKER_USERNAME }}/bencher-student-frontend:latest
+          docker pull ${{ secrets.DOCKER_USERNAME }}/bencher-student-backend:latest
+          
+          # Iniciar servicios actualizados
           docker-compose up -d --force-recreate
-          docker system prune -f
+          
+          # Limpiar imágenes no utilizadas
+          docker image prune -f
+          
+          # Verificar que los servicios estén corriendo
+          sleep 10
+          docker-compose ps
 
   notify:
     needs: [deploy]
@@ -104,8 +179,10 @@ jobs:
       with:
         status: ${{ job.status }}
         text: |
-          Venture Student deployment ${{ job.status }}
+          Bencher Student deployment ${{ job.status }}
           Branch: ${{ github.ref_name }}
           Commit: ${{ github.sha }}
+          Frontend: https://student.bencher.rlp.lat
+          Backend API: https://api-student.bencher.rlp.lat
       env:
         SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
