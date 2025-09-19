@@ -1,4 +1,4 @@
-# Venture Student
+# Bencher Student
 
 Sistema de gestión para estudiantes con interfaz moderna y funcionalidades completas de autenticación y gestión de perfiles.
 
@@ -40,8 +40,8 @@ Sistema de gestión para estudiantes con interfaz moderna y funcionalidades comp
 
 ### 1. Clonar el repositorio
 ```bash
-git clone https://github.com/tu-usuario/venture-student.git
-cd venture-student
+git clone https://github.com/tu-usuario/bencher-student.git
+cd bencher-student
 ```
 
 ### 2. Configurar variables de entorno
@@ -132,7 +132,7 @@ docker-compose up --build
 ## 🏗️ Estructura del Proyecto
 
 ```
-venture-student/
+bencher-student/
 ├── src/                    # Código fuente del frontend
 │   ├── components/        # Componentes React
 │   ├── hooks/            # Hooks personalizados
@@ -170,7 +170,7 @@ npm test             # Ejecutar tests
 
 ### Construcción de imagen
 ```bash
-docker build -t venture-student .
+docker build -t bencher-student .
 ```
 
 ### Ejecutar con Docker Compose
